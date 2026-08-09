@@ -1,0 +1,83 @@
+ticker,sector
+AAPL,Information Technology
+MSFT,Information Technology
+NVDA,Information Technology
+AVGO,Information Technology
+ORCL,Information Technology
+CSCO,Information Technology
+AMD,Information Technology
+QCOM,Information Technology
+IBM,Information Technology
+INTC,Information Technology
+ADBE,Information Technology
+CRM,Information Technology
+NOW,Information Technology
+PANW,Information Technology
+PLTR,Information Technology
+AMZN,Consumer Discretionary
+TSLA,Consumer Discretionary
+HD,Consumer Discretionary
+MCD,Consumer Discretionary
+NKE,Consumer Discretionary
+SBUX,Consumer Discretionary
+LOW,Consumer Discretionary
+BKNG,Consumer Discretionary
+ABNB,Consumer Discretionary
+CMG,Consumer Discretionary
+DIS,Communication Services
+NFLX,Communication Services
+GOOGL,Communication Services
+META,Communication Services
+T,Communication Services
+VZ,Communication Services
+WBD,Communication Services
+JPM,Financials
+BAC,Financials
+WFC,Financials
+GS,Financials
+MS,Financials
+BLK,Financials
+SCHW,Financials
+C,Financials
+AXP,Financials
+V,Financials
+MA,Financials
+COF,Financials
+XOM,Energy
+CVX,Energy
+COP,Energy
+OXY,Energy
+SLB,Energy
+MPC,Energy
+CAT,Industrials
+GE,Industrials
+HON,Industrials
+BA,Industrials
+DE,Industrials
+LMT,Industrials
+RTX,Industrials
+UNP,Industrials
+UPS,Industrials
+FDX,Industrials
+WMT,Consumer Staples
+COST,Consumer Staples
+PG,Consumer Staples
+KO,Consumer Staples
+PEP,Consumer Staples
+PM,Consumer Staples
+MO,Consumer Staples
+TGT,Consumer Staples
+LIN,Materials
+FCX,Materials
+NEM,Materials
+APD,Materials
+SHW,Materials
+NEE,Utilities
+DUK,Utilities
+SO,Utilities
+CEG,Utilities
+VST,Utilities
+AMT,Real Estate
+PLD,Real Estate
+O,Real Estate
+SPG,Real Estate

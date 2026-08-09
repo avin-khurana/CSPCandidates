@@ -1,0 +1,14 @@
+{
+  "min_share_price": 20,
+  "max_assignment_per_contract": 30000,
+  "excluded_sectors": ["Health Care"],
+  "earnings_blackout_days": 14,
+  "universe_size_after_stock_liquidity_filter": 35,
+  "min_option_open_interest": 300,
+  "min_option_volume": 20,
+  "max_bid_ask_spread_pct": 0.15,
+  "strategies": [
+    {"name": "10-delta / <=14 DTE", "target_delta": 0.10, "max_delta_deviation": 0.05, "min_dte": 7, "max_dte": 14},
+    {"name": "20-delta / ~30 DTE", "target_delta": 0.20, "max_delta_deviation": 0.07, "min_dte": 24, "max_dte": 37}
+  ]
+}
