@@ -2,10 +2,12 @@ name: Daily cash-secured put screen
 
 on:
   schedule:
-    # 12:00 UTC = 6:00 AM CST (UTC-6) on weekdays.
-    # During CDT (summer, UTC-5) this fires at 7:00 AM CDT — still before the 9:30 AM ET open.
-    - cron: '0 12 * * 1-5'
-  workflow_dispatch:   # allow manual trigger from the Actions tab
+    # GitHub Actions cron is fixed to UTC and cannot shift for US daylight saving,
+    # so both UTC offsets for 6:00 AM Central are scheduled and the guard step
+    # below skips whichever one does not land on the real Chicago 06:00 hour.
+    - cron: '0 11 * * 1-5'   # 6:00 AM CDT (UTC-5, roughly Mar-Nov)
+    - cron: '0 12 * * 1-5'   # 6:00 AM CST (UTC-6, roughly Nov-Mar)
+  workflow_dispatch:   # allow manual trigger from the Actions tab; always runs regardless of time
 
 permissions:
   contents: read
@@ -16,22 +18,38 @@ jobs:
     timeout-minutes: 30
 
     steps:
+      - name: Guard on actual 6 AM Central
+        id: guard
+        run: |
+          HOUR=$(TZ="America/Chicago" date +%H)
+          echo "Current Chicago hour: $HOUR"
+          if [ "${{ github.event_name }}" != "schedule" ] || [ "$HOUR" = "06" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout
+        if: steps.guard.outputs.run == 'true'
         uses: actions/checkout@v4
 
       - name: Set up Python
+        if: steps.guard.outputs.run == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: 'pip'
 
       - name: Install dependencies
+        if: steps.guard.outputs.run == 'true'
         run: pip install -r requirements.txt
 
       - name: Run screener
+        if: steps.guard.outputs.run == 'true'
         run: python screener.py
 
       - name: Email report
+        if: steps.guard.outputs.run == 'true'
         env:
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
@@ -43,7 +61,7 @@ jobs:
         run: python send_email.py output/latest.csv
 
       - name: Upload CSV artifact
-        if: always()
+        if: always() && steps.guard.outputs.run == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: put-candidates-${{ github.run_id }}

@@ -40,7 +40,7 @@ Useful controls include `min_option_open_interest`, `min_option_volume`, `max_bi
 
 ## Daily GitHub email
 
-The included workflow at `.github/workflows/daily-put-screener.yml` runs on weekdays at **12:00 UTC** (6:00 AM Central Standard Time; 7:00 AM during Central Daylight Time, since GitHub Actions cron is fixed to UTC and does not shift for US daylight saving), can also be started from the Actions tab, emails the report, and retains the CSV artifact for 30 days.
+The included workflow at `.github/workflows/daily-put-screener.yml` runs on weekdays at **6:00 AM Central time, year-round**. GitHub Actions cron is fixed to UTC and does not shift for US daylight saving, so the workflow schedules both UTC offsets (11:00 and 12:00 UTC) and a guard step skips whichever trigger does not land on the real Chicago 06:00 hour — only one of the two actually runs the screener and sends an email on any given day. Manual runs from the Actions tab always execute regardless of the time. The workflow retains the CSV artifact for 30 days.
 
 Before pushing it to GitHub, add these **repository Actions secrets** under **Settings → Secrets and variables → Actions**:
 
