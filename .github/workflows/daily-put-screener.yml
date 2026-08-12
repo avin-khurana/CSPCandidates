@@ -3,10 +3,10 @@ name: Daily cash-secured put screen
 on:
   schedule:
     # GitHub Actions cron is fixed to UTC and cannot shift for US daylight saving,
-    # so both UTC offsets for 6:00 AM Central are scheduled and the guard step
-    # below skips whichever one does not land on the real Chicago 06:00 hour.
-    - cron: '0 11 * * 1-5'   # 6:00 AM CDT (UTC-5, roughly Mar-Nov)
-    - cron: '0 12 * * 1-5'   # 6:00 AM CST (UTC-6, roughly Nov-Mar)
+    # so both UTC offsets for 5:00 PM Central are scheduled and the guard step
+    # below skips whichever one does not land on the real Chicago 17:00 hour.
+    - cron: '0 22 * * 1-5'   # 5:00 PM CDT (UTC-5, roughly Mar-Nov)
+    - cron: '0 23 * * 1-5'   # 5:00 PM CST (UTC-6, roughly Nov-Mar)
   workflow_dispatch:   # allow manual trigger from the Actions tab; always runs regardless of time
 
 permissions:
@@ -18,12 +18,12 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - name: Guard on actual 6 AM Central
+      - name: Guard on actual 5 PM Central
         id: guard
         run: |
           HOUR=$(TZ="America/Chicago" date +%H)
           echo "Current Chicago hour: $HOUR"
-          if [ "${{ github.event_name }}" != "schedule" ] || [ "$HOUR" = "06" ]; then
+          if [ "${{ github.event_name }}" != "schedule" ] || [ "$HOUR" = "17" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
