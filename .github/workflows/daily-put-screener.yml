@@ -4,7 +4,7 @@ on:
   schedule:
     # GitHub Actions cron is fixed to UTC and cannot shift for US daylight saving,
     # so both UTC offsets for 5:00 PM Central are scheduled and the guard step
-    # below skips whichever one does not land on the real Chicago 17:00 hour.
+    # below skips whichever one doesn't match Central's current DST status.
     - cron: '0 22 * * 1-5'   # 5:00 PM CDT (UTC-5, roughly Mar-Nov)
     - cron: '0 23 * * 1-5'   # 5:00 PM CST (UTC-6, roughly Nov-Mar)
   workflow_dispatch:   # allow manual trigger from the Actions tab; always runs regardless of time
@@ -21,9 +21,22 @@ jobs:
       - name: Guard on actual 5 PM Central
         id: guard
         run: |
-          HOUR=$(TZ="America/Chicago" date +%H)
-          echo "Current Chicago hour: $HOUR"
-          if [ "${{ github.event_name }}" != "schedule" ] || [ "$HOUR" = "17" ]; then
+          # GitHub Actions can delay scheduled runs by hours (both crons fire
+          # on the hour, which is peak load time for the scheduler), so
+          # comparing the *current* hour against 17 is unreliable -- a
+          # delayed run just gets silently skipped forever. Instead, check
+          # which cron entry fired against which UTC offset Central time is
+          # actually observing right now; that only depends on DST status,
+          # which doesn't flip during a multi-hour scheduling delay.
+          TZABBR=$(TZ="America/Chicago" date +%Z)
+          SCHEDULE="${{ github.event.schedule }}"
+          echo "Current Chicago timezone: $TZABBR"
+          echo "Triggering schedule: $SCHEDULE"
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif [ "$TZABBR" = "CDT" ] && [ "$SCHEDULE" = "0 22 * * 1-5" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif [ "$TZABBR" = "CST" ] && [ "$SCHEDULE" = "0 23 * * 1-5" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
