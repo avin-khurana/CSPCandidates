@@ -10,7 +10,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime
 from io import StringIO
@@ -24,6 +26,23 @@ import yfinance as yf
 ROOT = Path(__file__).resolve().parent
 DEFAULT_CONFIG = ROOT / "config.example.json"
 FALLBACK_UNIVERSE = ROOT / "fallback_universe.csv"
+
+# Funnel counters: how many tickers/contracts survive (or die at) each filter.
+# Written to output/latest_diagnostics.json so an empty report can say why.
+STATS: Counter = Counter()
+_STATS_LOCK = threading.Lock()
+
+
+def bump(key: str, n: int = 1) -> None:
+    with _STATS_LOCK:
+        STATS[key] += n
+
+
+def stage(frame: pd.DataFrame, mask: pd.Series, key: str) -> pd.DataFrame:
+    """Filter a frame by mask and record how many rows were removed under key."""
+    kept = frame[mask]
+    bump(key, len(frame) - len(kept))
+    return kept
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -54,10 +73,12 @@ def stock_metrics(universe: pd.DataFrame, config: dict[str, Any]) -> pd.DataFram
     raw = yf.download(tickers, period="4mo", interval="1d", group_by="ticker",
                       auto_adjust=True, threads=True, progress=False)
     rows: list[dict[str, Any]] = []
+    bump("stocks_in_universe", len(tickers))
     for ticker in tickers:
         try:
             h = raw[ticker].dropna() if isinstance(raw.columns, pd.MultiIndex) else raw.dropna()
             if len(h) < 55:
+                bump("stocks_rejected_insufficient_history")
                 continue
             close, volume = h["Close"], h["Volume"]
             price = float(close.iloc[-1])
@@ -68,15 +89,19 @@ def stock_metrics(universe: pd.DataFrame, config: dict[str, Any]) -> pd.DataFram
             avg_dollar_volume = float((close.tail(20) * volume.tail(20)).mean())
             # The trend gate targets stable-to-upward names, not a price forecast.
             if price < config["min_share_price"]:
+                bump("stocks_rejected_price_floor")
                 continue
             if price < ma50 or ret20 < -5 or ret5 < -4 or realized_vol > 75:
+                bump("stocks_rejected_trend_or_volatility")
                 continue
             rows.append({"ticker": ticker, "stock_price": price, "ma20": ma20, "ma50": ma50,
                          "return_5d_pct": ret5, "return_20d_pct": ret20,
                          "realized_vol_20d_pct": realized_vol,
                          "avg_dollar_volume_20d": avg_dollar_volume})
         except (KeyError, IndexError, TypeError):
+            bump("stocks_rejected_bad_data")
             continue
+    bump("stocks_passed_trend", len(rows))
     out = pd.DataFrame(rows).merge(universe, on="ticker", how="left")
     return out.sort_values("avg_dollar_volume_20d", ascending=False).head(
         config["universe_size_after_stock_liquidity_filter"]
@@ -132,43 +157,56 @@ def scan_ticker(row: dict[str, Any], config: dict[str, Any]) -> list[dict[str, A
     ticker = yf.Ticker(symbol)
     earnings = next_earnings_date(ticker, today)
     # Strict mode: do not recommend a name when the free source cannot verify earnings.
-    if earnings is None or (earnings.normalize() - today).days <= config["earnings_blackout_days"]:
+    if earnings is None:
+        bump("stocks_rejected_earnings_unknown")
         return []
+    if (earnings.normalize() - today).days <= config["earnings_blackout_days"]:
+        bump("stocks_rejected_earnings_blackout")
+        return []
+    bump("stocks_passed_earnings")
     try:
         expirations = ticker.options
     except Exception:
+        bump("stocks_rejected_no_options_data")
         return []
     results: list[dict[str, Any]] = []
     for strategy in config["strategies"]:
         chosen = choose_expiration(expirations, strategy["min_dte"], strategy["max_dte"], today.date())
         if not chosen:
+            bump("chains_no_expiry_in_window")
             continue
         expiry, dte = chosen
         try:
             puts = ticker.option_chain(expiry).puts.copy()
         except Exception:
+            bump("chains_fetch_failed")
             continue
         if puts.empty:
+            bump("chains_fetch_failed")
             continue
+        bump("contracts_total", len(puts))
         puts["openInterest"] = puts["openInterest"].fillna(0)
         puts["volume"] = puts["volume"].fillna(0)
         puts["bid"] = puts["bid"].fillna(0.0)
         puts["ask"] = puts["ask"].fillna(0.0)
         puts["mid"] = (puts["bid"] + puts["ask"]) / 2
         puts["spread_pct"] = (puts["ask"] - puts["bid"]) / puts["mid"].replace(0, pd.NA)
-        puts = puts[(puts["strike"] * 100 <= config["max_assignment_per_contract"])
-                    & (puts["strike"] < row["stock_price"])
-                    & (puts["openInterest"] >= config["min_option_open_interest"])
-                    & (puts["volume"] >= config["min_option_volume"])
-                    & (puts["bid"] > 0)
-                    & (puts["spread_pct"] <= config["max_bid_ask_spread_pct"])]
+        # Apply each filter in turn, recording how many contracts it removes.
+        puts = stage(puts, (puts["strike"] * 100 <= config["max_assignment_per_contract"])
+                     & (puts["strike"] < row["stock_price"]), "contracts_rejected_not_otm_or_too_much_cash")
+        puts = stage(puts, puts["openInterest"] >= config["min_option_open_interest"], "contracts_rejected_open_interest")
+        puts = stage(puts, puts["volume"] >= config["min_option_volume"], "contracts_rejected_volume")
+        puts = stage(puts, puts["bid"] > 0, "contracts_rejected_no_bid")
+        puts = stage(puts, puts["spread_pct"] <= config["max_bid_ask_spread_pct"], "contracts_rejected_wide_spread")
         if puts.empty:
             continue
         puts["abs_delta"] = puts.apply(lambda x: contract_delta(row["stock_price"], x["strike"], dte, x["impliedVolatility"]), axis=1)
-        puts = puts.dropna(subset=["abs_delta"])
-        puts = puts[(puts["abs_delta"] - strategy["target_delta"]).abs() <= strategy["max_delta_deviation"]]
+        puts = stage(puts, puts["abs_delta"].notna(), "contracts_rejected_delta_uncomputable")
+        puts = stage(puts, (puts["abs_delta"] - strategy["target_delta"]).abs() <= strategy["max_delta_deviation"],
+                     "contracts_rejected_delta_out_of_range")
         if puts.empty:
             continue
+        bump("strategies_with_a_pick")
         pick = puts.iloc[(puts["abs_delta"] - strategy["target_delta"]).abs().argsort().iloc[0]]
         collateral = float(pick["strike"] * 100)
         premium = float(pick["mid"] * 100)
@@ -218,6 +256,11 @@ def main() -> None:
                         .sort_values("score", ascending=False))
     result.to_csv(out, index=False)
     result.to_csv(args.output / "latest.csv", index=False)
+    diagnostics = {"candidates": int(len(result)), "stats": dict(STATS)}
+    (args.output / "latest_diagnostics.json").write_text(json.dumps(diagnostics, indent=2))
+    print("Filter funnel:")
+    for key in sorted(STATS):
+        print(f"  {key}: {STATS[key]}")
     print(f"Wrote {len(result)} screened candidates to {out}")
     print("Verify quotes and earnings at your broker before placing any order.")
 

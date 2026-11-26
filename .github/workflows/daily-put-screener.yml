@@ -13,6 +13,19 @@ permissions:
   contents: read
 
 jobs:
+  keepalive:
+    # GitHub auto-disables scheduled workflows in public repos after 60 days
+    # without repo activity. Re-enabling the workflow via the API on every
+    # run resets that timer without needing dummy commits.
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Re-enable this workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/daily-put-screener.yml/enable"
+
   screen:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -78,5 +91,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: put-candidates-${{ github.run_id }}
-          path: output/*.csv
+          path: |
+            output/*.csv
+            output/latest_diagnostics.json
           retention-days: 30

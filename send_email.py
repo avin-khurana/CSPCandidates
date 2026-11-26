@@ -7,6 +7,7 @@ enter the repository or the generated report.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import smtplib
 from datetime import datetime
@@ -131,13 +132,59 @@ def watchouts(frame: pd.DataFrame) -> str:
     """
 
 
-def html_summary(frame: pd.DataFrame) -> str:
+STAGE_LABELS = {
+    "stocks_rejected_insufficient_history": "Stocks with too little price history",
+    "stocks_rejected_price_floor": "Stocks below the minimum share price",
+    "stocks_rejected_trend_or_volatility": "Stocks failing the trend / volatility gate",
+    "stocks_rejected_bad_data": "Stocks with unusable price data",
+    "stocks_rejected_earnings_unknown": "Stocks with no verifiable earnings date",
+    "stocks_rejected_earnings_blackout": "Stocks inside the earnings blackout",
+    "stocks_rejected_no_options_data": "Stocks with no option data",
+    "chains_no_expiry_in_window": "Option chains with no expiry in the DTE window",
+    "chains_fetch_failed": "Option chains that failed to load / were empty",
+    "contracts_rejected_not_otm_or_too_much_cash": "Puts not out-of-the-money or over the cash limit",
+    "contracts_rejected_open_interest": "Puts below minimum open interest",
+    "contracts_rejected_volume": "Puts below minimum volume",
+    "contracts_rejected_no_bid": "Puts with no bid",
+    "contracts_rejected_wide_spread": "Puts with a bid-ask spread too wide",
+    "contracts_rejected_delta_uncomputable": "Puts where delta could not be computed",
+    "contracts_rejected_delta_out_of_range": "Puts outside the target delta range",
+}
+
+
+def funnel_html(stats: dict) -> str:
+    """Explain an empty report: the stocks/contracts funnel and the biggest drop-off."""
+    drops = sorted(((stats.get(k, 0), label) for k, label in STAGE_LABELS.items() if stats.get(k, 0) > 0), reverse=True)
+    if not drops:
+        return ""
+    top_count, top_label = drops[0]
+    summary = (
+        f'{stats.get("stocks_in_universe", 0)} stocks scanned → {stats.get("stocks_passed_trend", 0)} passed trend/liquidity → '
+        f'{stats.get("stocks_passed_earnings", 0)} passed earnings → {stats.get("contracts_total", 0)} put contracts examined → '
+        f'{stats.get("strategies_with_a_pick", 0)} survived every filter.'
+    )
+    rows = "".join(
+        f'<tr><td style="padding:4px 12px 4px 0; color:#334155;">{label}</td>'
+        f'<td style="padding:4px 0; text-align:right; font-weight:{700 if i == 0 else 400}; color:#0f172a;">{count}</td></tr>'
+        for i, (count, label) in enumerate(drops)
+    )
+    return (
+        '<div style="text-align:left; border:1px solid #e2e8f0; background:#f8fafc; border-radius:10px; padding:14px 18px; margin-top:18px;">'
+        f'<div style="font-size:12px; font-weight:800; color:#b45309; text-transform:uppercase; letter-spacing:.5px;">Biggest filter: {top_label} ({top_count})</div>'
+        f'<div style="font-size:12.5px; color:#475569; margin:6px 0 10px;">{summary}</div>'
+        f'<table role="presentation" cellpadding="0" cellspacing="0" style="font-size:12.5px; width:100%;">{rows}</table>'
+        '</div>'
+    )
+
+
+def html_summary(frame: pd.DataFrame, stats: dict | None = None) -> str:
     if frame.empty:
         return (
             '<div style="text-align:center; padding:40px 20px; color:#475569; font-family:' + FONT + ';">'
             '<div style="font-size:32px;">🔍</div>'
             '<div style="font-size:16px; font-weight:700; color:#0f172a; margin-top:8px;">No contracts cleared every rule today</div>'
             '<div style="font-size:13px; margin-top:4px;">The screen came up empty — no trade is suggested. Check back tomorrow.</div>'
+            + funnel_html(stats or {}) +
             '</div>'
         )
     display = frame.copy()
@@ -164,13 +211,13 @@ def html_summary(frame: pd.DataFrame) -> str:
     return TABLE_STYLE + table_html
 
 
-def build_email_html(frame: pd.DataFrame, today: str) -> str:
+def build_email_html(frame: pd.DataFrame, today: str, stats: dict | None = None) -> str:
     disclaimer = (
         "Educational screening only; verify live quotes, Greeks, and earnings at your broker. "
         "A candidate is not a trade recommendation."
     )
     if frame.empty:
-        body = html_summary(frame)
+        body = html_summary(frame, stats)
         stats_row = ""
         top_pick = ""
         heads_up = ""
@@ -230,9 +277,28 @@ def build_email_html(frame: pd.DataFrame, today: str) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Email a completed put-screener CSV.")
     parser.add_argument("csv", type=Path)
+    parser.add_argument("--diagnostics", type=Path, default=None,
+                        help="Filter-funnel JSON written by screener.py (default: latest_diagnostics.json next to the CSV).")
+    parser.add_argument("--dry-run", type=Path, default=None, metavar="HTML_OUT",
+                        help="Write the email HTML to this path and exit without sending.")
     args = parser.parse_args()
     if not args.csv.is_file():
         raise FileNotFoundError(f"CSV report not found: {args.csv}")
+
+    diag_path = args.diagnostics or args.csv.parent / "latest_diagnostics.json"
+    stats: dict = {}
+    if diag_path.is_file():
+        try:
+            stats = json.loads(diag_path.read_text()).get("stats", {})
+        except (OSError, ValueError):
+            stats = {}
+
+    if args.dry_run:
+        frame = pd.read_csv(args.csv)
+        today = datetime.now().astimezone().strftime("%Y-%m-%d")
+        args.dry_run.write_text(build_email_html(frame, today, stats))
+        print(f"Wrote email preview to {args.dry_run}")
+        return
 
     host = required("SMTP_HOST")
     port = int(required("SMTP_PORT"))
@@ -255,7 +321,7 @@ def main() -> None:
         "A candidate is not a trade recommendation."
     )
     message.set_content(text)
-    message.add_alternative(build_email_html(frame, today), subtype="html")
+    message.add_alternative(build_email_html(frame, today, stats), subtype="html")
     message.add_attachment(args.csv.read_bytes(), maintype="text", subtype="csv", filename=args.csv.name)
 
     security = os.getenv("SMTP_SECURITY", "ssl").lower()
